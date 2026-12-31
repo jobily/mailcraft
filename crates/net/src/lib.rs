@@ -435,8 +435,7 @@ mod native {
             stopped()?;
             let mut refused = None;
             if account.kind == mailcraft_model::AccountKind::Pop {
-                let (mut pop, refused) = crate::pop::PopClient::connect(account, secret, &patience, Some(cancel))
-                    .map_err(|e| e.naming("POP3", refused).without(secret))?;
+                let mut pop = crate::pop::PopClient::connect(account, secret, &patience, Some(cancel)).map_err(|e| e.without(secret))?;
                 if !pop.has("UIDL") {
                     return Err(NetError::Config(said!("the POP3 server doesn't support UIDL")));
                 }

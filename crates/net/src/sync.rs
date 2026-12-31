@@ -237,10 +237,10 @@ fn pop_exchange(run: &mut Run) {
         return;
     };
     let password = request.password.as_str();
-    let (mut pop, refused) = match PopClient::connect(account, password, &run.limits.patience, Some(run.cancel)) {
+    let mut pop = match PopClient::connect(account, password, &run.limits.patience, Some(run.cancel)) {
         Ok(client) => client,
         Err(e) => {
-            run.failed(said!("Couldn't sign in to the POP3 server"), &e.naming("POP3", refused));
+            run.failed(said!("Couldn't sign in to the POP3 server"), &e);
             return;
         }
     };
@@ -2911,6 +2911,7 @@ impl FolderSync<'_> {
                     .filter(|m| m.cut || !m.words.is_empty())
                     .collect(),
             ),
+            pop_uidls: BTreeMap::new(),
         }
     }
 

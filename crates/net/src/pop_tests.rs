@@ -63,7 +63,7 @@ fn stand_in(bad_password: bool) -> (u16, std::thread::JoinHandle<()>) {
 #[test]
 fn downloads_messages_by_uidl_and_unstuffs_dots() {
     let (port, server) = stand_in(false);
-    let (mut client, _) = PopClient::connect(&account(port), "secret", &Patience::default(), None).unwrap();
+    let mut client = PopClient::connect(&account(port), "secret", &Patience::default(), None).unwrap();
     assert!(client.has("UIDL"));
     assert_eq!(client.uidl().unwrap(), vec![(1, "uid-one".into()), (2, "uid-two".into())]);
     let raw = String::from_utf8(client.retr(1).unwrap()).unwrap();
@@ -76,7 +76,7 @@ fn downloads_messages_by_uidl_and_unstuffs_dots() {
 #[test]
 fn a_refused_password_is_reported_as_an_auth_error() {
     let (port, server) = stand_in(true);
-    let err = PopClient::connect(&account(port), "wrong", &Patience::default(), None).err().unwrap();
+    let err = PopClient::connect(&account(port), "wrong", &Patience::default(), None).unwrap_err();
     assert!(err.is_refused_sign_in(), "{err:?}");
     server.join().unwrap();
 }

@@ -31,22 +31,20 @@ pub(crate) struct PopClient<'a> {
 
 impl<'a> PopClient<'a> {
     /// Open a connection to the account's POP3 server and sign in with `secret`.
-    /// The second value is the sign-in refusal the server named, for `NetError::naming`.
     pub(crate) fn connect(
         account: &Account,
         secret: &str,
         patience: &Patience,
         cancel: Option<&'a AtomicBool>,
-    ) -> Result<(Self, Option<Text>), NetError> {
+    ) -> Result<Self, NetError> {
         let Some(server) = account.incoming.as_ref() else {
             return Err(NetError::Config(said!("the account has no incoming server")));
         };
-        let refused: Option<Text> = None;
         let (stream, _) = transport::open_reaching(server, Service::Pop, patience, None, transport::Reach::Any, cancel)
-            .map_err(|e| e.naming("POP3", refused).without(secret))?;
+            .map_err(|e| e.without(secret))?;
         let mut client = PopClient { stream, buf: Vec::new(), pos: 0, caps: Vec::new(), commands: 0 };
         client.stream.watch(cancel);
-        let greeting = client.status(false).map_err(|e| e.naming("POP3", refused).without(secret))?;
+        let _greeting = client.status(false).map_err(|e| e.without(secret))?;
         client.read_capa();
 
         if server.security == Security::StartTls {
@@ -57,7 +55,7 @@ impl<'a> PopClient<'a> {
             // unencrypted stream: nothing is carried over into the TLS session.
             client.buf.clear();
             client.pos = 0;
-            client.line("STLS", false).map_err(|e| e.naming("POP3", refused).without(secret))?;
+            client.line("STLS", false).map_err(|e| e.without(secret))?;
             let stream = transport::upgrade(client.stream, &transport::checked_host(server)?).map_err(|e| e.without(secret))?;
             client.stream = stream;
             client.stream.watch(cancel);
@@ -67,9 +65,9 @@ impl<'a> PopClient<'a> {
 
         let username = account.username.trim();
         let username = if username.is_empty() { account.email.as_str() } else { username };
-        client.line(&format!("USER {username}"), false).map_err(|e| e.naming("POP3", refused).without(secret))?;
-        client.line(&format!("PASS {secret}"), true).map_err(|e| e.naming("POP3", refused).without(secret))?;
-        Ok((client, refused))
+        client.line(&format!("USER {username}"), false).map_err(|e| e.without(secret))?;
+        client.line(&format!("PASS {secret}"), true).map_err(|e| e.without(secret))?;
+        Ok(client)
     }
 
     /// Whether the server advertised `capability` (case-insensitive).
@@ -87,7 +85,7 @@ impl<'a> PopClient<'a> {
         if !self.has("UIDL") {
             return Err(NetError::Proto(ProtoError::Protocol(Text::verbatim("the POP3 server doesn't support UIDL"))));
         }
-        let lines = self.multiline("UIDL")?;
+        let lines = self.multiline_lines("UIDL")?;
         let mut out = Vec::with_capacity(lines.len());
         for line in lines {
             let mut parts = line.splitn(3, ' ');
@@ -120,7 +118,7 @@ impl<'a> PopClient<'a> {
     }
 
     fn read_capa(&mut self) {
-        if let Ok(lines) = self.multiline("CAPA") {
+        if let Ok(lines) = self.multiline_lines("CAPA") {
             self.caps = lines
                 .into_iter()
                 .flat_map(|line| line.split_whitespace().map(|token| token.to_ascii_uppercase()).collect::<Vec<_>>())
@@ -150,6 +148,13 @@ impl<'a> PopClient<'a> {
             out.extend_from_slice(line.as_bytes());
             out.extend_from_slice(b"\r\n");
         }
+    }
+
+    /// [`PopClient::multiline`] for a listing whose lines are text (`CAPA`, `UIDL`).
+    fn multiline_lines(&mut self, command: &str) -> Result<Vec<String>, NetError> {
+        let raw = self.multiline(command)?;
+        let text = String::from_utf8(raw).map_err(|_| NetError::Proto(ProtoError::Protocol(Text::verbatim("non-UTF-8 POP3 answer"))))?;
+        Ok(text.lines().map(str::to_string).collect())
     }
 
     fn write_line(&mut self, command: &str) -> Result<(), NetError> {

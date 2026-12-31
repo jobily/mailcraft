@@ -1810,6 +1810,7 @@ pub fn sign_in_identity(a: &Account) -> String {
         server_addresses_looked_up: _,
         always_cc: _,
         quota: _,
+        pop_delete_on_server: _,
     } = a;
     let lower = |text: &str| text.trim().to_lowercase();
     // (A server may tell `Ada` from `ada`; the address itself is one, whatever its case.)
