@@ -32,6 +32,12 @@ jobs:
         shell: pwsh
         run: ./packaging/windows/package.ps1 -Arch x64 -BuildOnly
 
+      - name: Run the POP3 and account tests
+        shell: pwsh
+        run: |
+          cargo test -p mailcraft-net pop_tests --lib
+          cargo test -p mailcraft-ui-egui pop_tests --lib
+
       - name: Package portable zip and checksums
         shell: pwsh
         run: |
@@ -76,6 +82,8 @@ jobs:
             echo
             echo "- 新增 POP3 收件支持：支持 POP3S（995 / TLS）与 STARTTLS（110）、UIDL 去重，邮件下载到本机后可在「账户设置」选择是否同时从服务器删除。"
             echo "- 「添加账户 / 账户设置」支持 IMAP 与 POP3 协议切换，并按主机名与端口自动识别 POP3 服务器。"
+            echo "- POP3 账户可选择「不加密」连接（110 明文），适用于不提供 TLS 的老服务器；此时密码以明文传输，仅建议在内网使用。"
+            echo "- 修复：添加账户时未把 POP3 账户记为 POP3（曾被当作 IMAP 账户，导致收信按 IMAP 走而失败）。"
             echo "- 发件仍通过 SMTP；POP3 的文件夹、标记与移动仅在本机生效，不与服务器同步。"
             echo
             echo "### 构建信息"

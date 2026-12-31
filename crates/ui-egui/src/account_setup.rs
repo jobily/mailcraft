@@ -822,7 +822,12 @@ impl AccountSetup {
         }
         w.always_cc = line(&mailcraft_model::format_list(&a.always_cc), ALWAYS_CC);
         w.username = line(&a.username, LINE);
-        w.pop = a.kind == AccountKind::Pop;
+        // An account whose incoming server is a POP3 one (by its name or its port) is shown as
+        // POP3, even when it was stored as an IMAP one: saving it then turns it into a POP3
+        // account, which is what its server is.
+        w.pop = a.kind == AccountKind::Pop
+            || (a.kind == AccountKind::Imap
+                && a.incoming.as_ref().is_some_and(|s| mailcraft_model::pop::looks_like_pop(&s.host, s.port)));
         w.pop_delete_on_server = a.pop_delete_on_server;
         w.incoming = ServerFields::of(a.incoming.as_ref());
         w.outgoing = ServerFields::of(a.outgoing.as_ref());
@@ -841,7 +846,6 @@ impl AccountSetup {
         }
         w.oauth = a.oauth.clone();
         w.own = oauth_settings::OwnFields::of(a.oauth.as_ref());
-        w.edit = Some(Editing { id: a.id, baseline: w.fields() });
         // (An IMAP account's too, #653.)
         if a.kind.keeps_offline_window() && !a.is_shared() {
             w.keep_offline = Some((a.keep_offline, a.keep_offline));
@@ -876,6 +880,16 @@ impl AccountSetup {
         if a.kind == AccountKind::Exchange {
             w.ews = Some(a.ews.clone().unwrap_or_default());
         }
+        // What the account was stored as, to tell the changes from what was already there. (Kept
+        // after every field is set, as the fields are what it is made of.)
+        let mut baseline = w.fields();
+        if a.kind != AccountKind::Pop && w.pop {
+            // What is stored is still an IMAP account: the change to POP3 is sent when the owner
+            // saves, even if nothing else changed.
+            baseline.insert("kind".into(), json!("imap"));
+            baseline.remove("popDeleteOnServer");
+        }
+        w.edit = Some(Editing { id: a.id, baseline });
         w
     }
 
@@ -944,6 +958,12 @@ impl AccountSetup {
                     m.insert("outgoingUsername".into(), json!(self.outgoing_username.trim()));
                 }
             }
+        }
+        // POP3 accounts are told apart from IMAP ones here: without this, the account is stored as
+        // an IMAP one and its mail is looked for on an IMAP server that isn't there.
+        if self.pop && self.oauth.is_none() {
+            m.insert("kind".into(), json!("pop3"));
+            m.insert("popDeleteOnServer".into(), json!(self.pop_delete_on_server));
         }
         Some(("account.add", Value::Object(m)))
     }
