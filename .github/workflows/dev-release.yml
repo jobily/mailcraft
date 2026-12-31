@@ -1,0 +1,106 @@
+name: Dev Build and Release
+
+# Builds the Windows x64 desktop app and CLI from the `dev` branch and publishes a prerelease
+# with Chinese release notes and attached binaries. Unlike the upstream `release.yml`, this
+# workflow needs no signing secrets, no protected environment and no main-branch CI checks.
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dev-release
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    name: Build Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.98.1
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build release binaries
+        shell: pwsh
+        run: ./packaging/windows/package.ps1 -Arch x64 -BuildOnly
+
+      - name: Package portable zip and checksums
+        shell: pwsh
+        run: |
+          $bin = "target/x86_64-pc-windows-msvc/release"
+          $stage = "dist/dev-windows-x64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "$bin/mailcraft.exe", "$bin/mailcraft-cli.exe" $stage
+          $files = Get-ChildItem $stage -File
+          $hash = ($files | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $($_.Path.Split('\')[-1])" }) -join "`n"
+          Set-Content -Path "$stage/SHA256SUMS.txt" -Value $hash -Encoding utf8
+          Compress-Archive -Path "$stage/mailcraft.exe", "$stage/mailcraft-cli.exe", "$stage/SHA256SUMS.txt" -DestinationPath "dist/mailcraft-dev-windows-x64.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dev-windows-x64
+          path: dist/mailcraft-dev-windows-x64.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build-windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dev-windows-x64
+          path: dist
+
+      - name: Write release notes
+        shell: bash
+        run: |
+          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          SHA="${GITHUB_SHA::7}"
+          DATE="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          echo "TAG=dev-v${VERSION}-${SHA}" >> "$GITHUB_ENV"
+          {
+            echo "## 更新说明（dev 构建）"
+            echo
+            echo "- 新增 POP3 收件支持：支持 POP3S（995 / TLS）与 STARTTLS（110）、UIDL 去重，邮件下载到本机后可在「账户设置」选择是否同时从服务器删除。"
+            echo "- 「添加账户 / 账户设置」支持 IMAP 与 POP3 协议切换，并按主机名与端口自动识别 POP3 服务器。"
+            echo "- 发件仍通过 SMTP；POP3 的文件夹、标记与移动仅在本机生效，不与服务器同步。"
+            echo
+            echo "### 构建信息"
+            echo "- 版本：\`${VERSION}\`"
+            echo "- 分支：\`dev\`"
+            echo "- 提交：\`${GITHUB_SHA}\`"
+            echo "- 时间：${DATE}"
+            echo
+            echo "### 附件"
+            echo "- \`mailcraft-dev-windows-x64.zip\`：Windows x64 便携版（mailcraft.exe、mailcraft-cli.exe、SHA256SUMS.txt），未签名。"
+            echo
+            echo "### 最近提交"
+          } > RELEASE_NOTES.md
+          git log --oneline -15 >> RELEASE_NOTES.md
+
+      - name: Create or update prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release delete "$TAG" --yes --cleanup-tag
+          fi
+          gh release create "$TAG" \
+            --title "MailCraft dev · POP3 支持 (${GITHUB_SHA::7})" \
+            --notes-file RELEASE_NOTES.md \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            dist/mailcraft-dev-windows-x64.zip

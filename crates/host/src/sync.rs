@@ -1285,7 +1285,7 @@ fn own_microsoft(a: &Account) -> bool {
 /// An account kept in step over IMAP and SMTP that signs in by itself (one of GNOME Online
 /// Accounts' has its secrets there).
 fn over_imap(a: &Account) -> bool {
-    a.kind == AccountKind::Imap && a.goa.is_none()
+    matches!(a.kind, AccountKind::Imap | AccountKind::Pop) && a.goa.is_none()
 }
 
 /// The store wouldn't keep a new password under `key`: what it had there `before` stays, and nothing

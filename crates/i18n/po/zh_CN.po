@@ -36834,3 +36834,21 @@ msgstr "−行"
 #~ msgid "Some messages couldn't be dragged out: those not downloaded whole, and any beyond the first 20. Save Message As takes those."
 #~ msgstr "有些邮件无法拖出窗口：尚未完整下载的邮件，以及前 20 封之后的所有邮件。请用“邮件另存为”保存这些邮件。"
 
+
+msgid "Incoming protocol"
+msgstr "接收协议"
+
+msgid "Incoming mail (POP3)"
+msgstr "接收邮件（POP3）"
+
+msgid "A POP3 account signs in with a user name and password"
+msgstr "POP3 账户需要使用用户名和密码登录"
+
+msgid "Delete downloaded messages from the POP3 server"
+msgstr "从 POP3 服务器删除已下载的邮件"
+
+msgid "Leave off to keep a copy on the server for your other devices."
+msgstr "不勾选则在服务器保留副本，供其他设备收取。"
+
+msgid "POP3 brings mail to this computer. Folders, flags and moves stay here, not on the server."
+msgstr "POP3 将邮件下载到本机。文件夹、标记和移动仅在本机生效，不会同步到服务器。"

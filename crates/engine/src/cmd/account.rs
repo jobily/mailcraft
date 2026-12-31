@@ -708,7 +708,8 @@ fn apply_fields(a: &mut Account, v: &Value) -> Result<(), CmdError> {
         Some(k) if k == "exchange" => AccountKind::Exchange,
         Some(k) if k == "zimbra" => AccountKind::Zimbra,
         Some(k) if k == "imap" || k == "local" => AccountKind::Imap,
-        Some(_) => return Err(bad("`kind` is imap, local, microsoft, jmap, exchange or zimbra")),
+        Some(k) if k == "pop" || k == "pop3" => AccountKind::Pop,
+        Some(_) => return Err(bad("`kind` is imap, pop3, local, microsoft, jmap, exchange or zimbra")),
     };
     // (Whether the account may have a calendar and contacts server before it changes.)
     let had_no_dav = !a.may_have_dav();
@@ -745,6 +746,16 @@ fn apply_fields(a: &mut Account, v: &Value) -> Result<(), CmdError> {
             a.zimbra = Some(zimbra_server(v, a.zimbra.as_ref())?);
             a.kind = AccountKind::Zimbra;
             (a.incoming, a.outgoing, a.oauth, a.jmap, a.ews) = (None, None, None, None, None);
+        }
+        AccountKind::Pop => {
+            // POP3 for incoming mail, SMTP for sending. No OAuth or server-side folders.
+            a.kind = AccountKind::Pop;
+            (a.jmap, a.ews, a.zimbra, a.oauth) = (None, None, None, None);
+            match v.get("popDeleteOnServer") {
+                None => {}
+                Some(Value::Bool(delete)) => a.pop_delete_on_server = *delete,
+                Some(_) => return Err(bad("`popDeleteOnServer` is true or false")),
+            }
         }
         _ => {
             a.kind = if a.incoming.is_some() || a.outgoing.is_some() { AccountKind::Imap } else { AccountKind::Local };
@@ -802,8 +813,11 @@ fn apply_fields(a: &mut Account, v: &Value) -> Result<(), CmdError> {
         Some(Value::Bool(skip)) => a.skip_sent_append = *skip,
         Some(_) => return Err(bad("`skipSentAppend` is true or false")),
     }
-    if a.kind != AccountKind::Imap {
+    if !matches!(a.kind, AccountKind::Imap | AccountKind::Pop) {
         a.skip_sent_append = false;
+    }
+    if a.kind != AccountKind::Pop {
+        a.pop_delete_on_server = false;
     }
     if let Some(value) = goa {
         let linked: mailcraft_model::GoaAccount = serde_json::from_value(value.clone()).map_err(|_| bad("`goa` has an id and provider"))?;
@@ -1891,7 +1905,7 @@ pub fn sync_request(s: &Session, account: Id) -> Result<SyncRequest, CmdError> {
     if a.kind == AccountKind::Zimbra {
         return Err(fail(super::zimbra_mail::refusal_text(s)));
     }
-    if a.kind != AccountKind::Imap {
+    if !matches!(a.kind, AccountKind::Imap | AccountKind::Pop) {
         return Err(failed!("{name} isn't connected to a mail server", name = a.shown_name(120)));
     }
     let outbox_folder = s.mailbox.folder_of_kind(account, FolderKind::Outbox);
@@ -1943,6 +1957,7 @@ pub fn sync_request(s: &Session, account: Id) -> Result<SyncRequest, CmdError> {
             known_uids: known.remove(&f.id).unwrap_or_default(),
             again: again.remove(&f.id).unwrap_or_default(),
             failing: f.failing.iter().take(MAX_FAILING).map(|(uid, tries)| (*uid, *tries)).collect(),
+            pop_uidls: f.pop_uidls.clone(),
             // Good to pass the folder over by until the next reading in full is due (#276).
             status: f.imap_status.filter(|st| (0..super::graph_mail::FULL_SWEEP_EVERY).contains(&now.saturating_sub(st.at))),
             // Read again in full as often (#3404).
@@ -2292,6 +2307,10 @@ fn destination(mb: &Mailbox, folder: &Folder) -> (String, Vec<String>) {
 /// counted: it hasn't gone up.
 fn remote_ops(s: &Session, account: Id, limit: usize, asking: bool) -> (Vec<RemoteOp>, usize) {
     let mb = &s.mailbox;
+    // POP3 has no server-side flags, folders or deletions to push.
+    if mb.account(account).is_some_and(|a| a.kind == AccountKind::Pop) {
+        return (Vec::new(), 0);
+    }
     let saved = s.file_is_current();
     let (mut ops, mut count) = (Vec::new(), 0usize);
     // (`None`: it can't go after all, which is looked at only for one that is spelled out.)
@@ -2402,6 +2421,10 @@ fn to_place<'a>(mb: &'a Mailbox, account: Id, queued: &'a Queued) -> Option<(&'a
 /// waits until it is elsewhere.
 fn place_ops(s: &Session, account: Id, limit: usize) -> (Vec<ImapPlace>, usize) {
     let mb = &s.mailbox;
+    // POP3 has no remote mailbox to append a copy to.
+    if mb.account(account).is_some_and(|a| a.kind == AccountKind::Pop) {
+        return (Vec::new(), 0);
+    }
     let (mut out, mut count, mut spent) = (Vec::new(), 0usize, 0u64);
     for queued in &mb.queued {
         let Some((m, folder, marker)) = to_place(mb, account, queued) else { continue };
@@ -5004,6 +5027,9 @@ fn take_in(
             *tries = tries.saturating_add(1).min(MAX_TRIES);
         }
         f.uid_seen = if reset { delta.uid_seen } else { delta.uid_seen.max(old_seen) };
+        if reset || !delta.pop_uidls.is_empty() {
+            f.pop_uidls.clone_from(&delta.pop_uidls);
+        }
         if reset || delta.uid_from != 0 {
             f.uid_from = delta.uid_from;
         }

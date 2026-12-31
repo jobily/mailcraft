@@ -488,6 +488,10 @@ pub struct AccountSetup {
     /// it brings after the account is gone is judged by that client, not by one chosen since.
     signing_in_with: Option<OAuth>,
     username: String,
+    /// The incoming server speaks POP3 rather than IMAP.
+    pop: bool,
+    /// Delete downloaded messages from the POP3 server (off by default).
+    pop_delete_on_server: bool,
     incoming: ServerFields,
     outgoing: ServerFields,
     /// The outgoing server takes mail without a sign-in (a relay, #836): it is never shown the
@@ -701,6 +705,8 @@ impl AccountSetup {
             oauth: None,
             signing_in_with: None,
             username: String::new(),
+            pop: false,
+            pop_delete_on_server: false,
             incoming: ServerFields::default(),
             outgoing: ServerFields::default(),
             outgoing_without_sign_in: false,
@@ -816,6 +822,8 @@ impl AccountSetup {
         }
         w.always_cc = line(&mailcraft_model::format_list(&a.always_cc), ALWAYS_CC);
         w.username = line(&a.username, LINE);
+        w.pop = a.kind == AccountKind::Pop;
+        w.pop_delete_on_server = a.pop_delete_on_server;
         w.incoming = ServerFields::of(a.incoming.as_ref());
         w.outgoing = ServerFields::of(a.outgoing.as_ref());
         w.outgoing_without_sign_in = a.outgoing_without_sign_in;
@@ -993,10 +1001,11 @@ impl AccountSetup {
             name: email.to_string(),
             email: email.to_string(),
             display_name: self.name.trim().to_string(),
-            kind: AccountKind::Imap,
+            kind: if self.pop { AccountKind::Pop } else { AccountKind::Imap },
             incoming: self.incoming.server(),
             outgoing: self.outgoing.server(),
             username: self.login(email),
+            pop_delete_on_server: self.pop && self.pop_delete_on_server,
             outgoing_without_sign_in: self.oauth.is_none()
                 && self.outgoing_without_sign_in
                 && !self.outgoing_own_sign_in
@@ -1040,6 +1049,12 @@ impl AccountSetup {
         if let Some(skip) = self.skip_sent_append {
             m.insert("skipSentAppend".into(), json!(skip));
         }
+        if self.oauth.is_none() && self.ews.is_none() && !self.graph {
+            m.insert("kind".into(), json!(if self.pop { "pop3" } else { "imap" }));
+            if self.pop {
+                m.insert("popDeleteOnServer".into(), json!(self.pop_delete_on_server));
+            }
+        }
         m
     }
 
@@ -1063,10 +1078,8 @@ impl AccountSetup {
         if incoming.port().is_none() || outgoing.port().is_none() {
             return Some(tl!("A port is a number from 1 to 65535").to_string());
         }
-        if !incoming.host.trim().is_empty() && mailcraft_model::pop::looks_like_pop(&incoming.host, incoming.port().unwrap_or(0)) {
-            return Some(
-                tl!("MailCraft doesn't support POP yet. Use your provider's IMAP server instead (usually imap.<your domain>, port 993).").to_string(),
-            );
+        if self.pop && self.oauth.is_some() {
+            return Some(tl!("A POP3 account signs in with a user name and password").to_string());
         }
         if self.edit.is_some() {
             match self.oauth.as_ref().map(|oauth| oauth.provider) {
@@ -3086,7 +3099,41 @@ impl AccountSetup {
     /// The user name and the two servers.
     fn settings(&mut self, ui: &mut Ui, pass: &mut Pass, watch: Watch) {
         field(ui, pass, "username", tl!("User name"), &mut self.username, tl!("Usually the whole address"), LINE);
-        server_row(ui, pass, tl!("Incoming mail (IMAP)"), "incoming", &mut self.incoming, "imap.example.org", (993, 143));
+        if self.oauth.is_none() {
+            caption(ui, tl!("Incoming protocol"), &pass.t);
+            ui.horizontal(|ui| {
+                let imap = ui.selectable_label(!self.pop, "IMAP");
+                pass.field(&imap);
+                let pop = ui.selectable_label(self.pop, "POP3");
+                pass.field(&pop);
+                if imap.clicked() {
+                    self.pop = false;
+                }
+                if pop.clicked() {
+                    self.pop = true;
+                }
+            });
+        }
+        let before = (self.incoming.host.clone(), self.incoming.port.clone());
+        let (incoming_label, incoming_hint, ports) = if self.pop {
+            (tl!("Incoming mail (POP3)"), "pop.example.org", (995, 110))
+        } else {
+            (tl!("Incoming mail (IMAP)"), "imap.example.org", (993, 143))
+        };
+        server_row(ui, pass, incoming_label, "incoming", &mut self.incoming, incoming_hint, ports);
+        if before != (self.incoming.host.clone(), self.incoming.port.clone())
+            && self.oauth.is_none()
+            && mailcraft_model::pop::looks_like_pop(&self.incoming.host, self.incoming.port().unwrap_or(0))
+        {
+            self.pop = true;
+        }
+        if self.pop {
+            let tick = ui
+                .checkbox(&mut self.pop_delete_on_server, tl!("Delete downloaded messages from the POP3 server"))
+                .on_hover_text(tl!("Leave off to keep a copy on the server for your other devices."));
+            pass.field(&tick);
+            note(ui, tl!("POP3 brings mail to this computer. Folders, flags and moves stay here, not on the server."), pass.t.text_dim);
+        }
         server_row(ui, pass, tl!("Outgoing mail (SMTP)"), "outgoing", &mut self.outgoing, "smtp.example.org", (465, 587));
         // A relay that takes mail without a sign-in (#836). A token always goes, so an account
         // that signs in on the provider's page has no such choice.

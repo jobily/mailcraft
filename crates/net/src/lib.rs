@@ -69,6 +69,8 @@ pub mod pictures;
 #[cfg(not(target_arch = "wasm32"))]
 mod pinned;
 #[cfg(not(target_arch = "wasm32"))]
+mod pop;
+#[cfg(not(target_arch = "wasm32"))]
 mod push;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod report;
@@ -432,9 +434,18 @@ mod native {
         if account.incoming.is_some() {
             stopped()?;
             let mut refused = None;
-            let imap = crate::sync::open_imap_attempt(account, secret, &patience, Some(cancel), None, &mut None, &mut refused)
-                .map_err(|e| e.naming("IMAP", refused).without(secret))?;
-            let _ = imap.logout();
+            if account.kind == mailcraft_model::AccountKind::Pop {
+                let (mut pop, refused) = crate::pop::PopClient::connect(account, secret, &patience, Some(cancel))
+                    .map_err(|e| e.naming("POP3", refused).without(secret))?;
+                if !pop.has("UIDL") {
+                    return Err(NetError::Config(said!("the POP3 server doesn't support UIDL")));
+                }
+                pop.quit();
+            } else {
+                let imap = crate::sync::open_imap_attempt(account, secret, &patience, Some(cancel), None, &mut None, &mut refused)
+                    .map_err(|e| e.naming("IMAP", refused).without(secret))?;
+                let _ = imap.logout();
+            }
         }
         if account.outgoing.is_some() {
             // A sign-in of the outgoing server's own is never given the account's password: it is
@@ -455,6 +466,8 @@ mod native {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod password_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod pop_tests;
 
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]

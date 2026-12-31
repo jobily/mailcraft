@@ -210,7 +210,10 @@ impl Session {
     /// waits as they were, for [`Session::password_restored`].
     pub fn password_typed(&mut self, account: Id, outgoing: bool) -> Vec<SignInWait> {
         let Some(a) = self.mailbox.account(account) else { return Vec::new() };
-        let (shared, imap) = (!a.outgoing_own_sign_in, a.kind == AccountKind::Imap && a.incoming.is_some());
+        let (shared, imap) = (
+            !a.outgoing_own_sign_in,
+            matches!(a.kind, AccountKind::Imap | AccountKind::Pop) && a.incoming.is_some(),
+        );
         let shown = |w: &SignInWait| w.outgoing == outgoing || (!outgoing && shared);
         let waits = a.sign_in_waits.iter().filter(|w| shown(w)).cloned().collect();
         for outgoing in [Some(outgoing), (!outgoing && shared).then_some(true)].into_iter().flatten() {

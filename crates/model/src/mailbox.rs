@@ -166,6 +166,10 @@ pub struct Folder {
     /// [`crate::sync::FolderState::failing`].
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty", deserialize_with = "crate::sync::lenient_or_default")]
     pub failing: std::collections::BTreeMap<u32, u8>,
+    /// POP3 unique IDs of downloaded messages, by local UID; see
+    /// [`crate::sync::FolderState::pop_uidls`].
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty", deserialize_with = "crate::sync::lenient_or_default")]
+    pub pop_uidls: std::collections::BTreeMap<u32, String>,
     /// An IMAP folder's first download has ended with all of it here, or it was empty when first
     /// read (#504): what arrives in it from then on is new mail, which the Safe and Blocked
     /// Senders lists sort. `false` again when the server numbers it anew. A file from before
@@ -615,6 +619,10 @@ pub enum AccountKind {
     Local,
     /// Synchronised with an IMAP server; sends through SMTP.
     Imap,
+    /// Downloads mail from a POP3 server into this computer's mailbox; sends through SMTP.
+    /// POP3 has no server-side folders or flags: downloaded messages are kept here, and their
+    /// unique IDs are remembered so they are not brought down twice.
+    Pop,
     /// A Microsoft account (Outlook.com, Microsoft 365) whose folders and mail are kept in step
     /// through Microsoft Graph alone, never by IMAP or SMTP (ADR 0002), but for a personal one's
     /// sending, which goes over SMTP (#2603: Microsoft bounces what it sends through Graph). It has no server
@@ -655,7 +663,7 @@ impl AccountKind {
     /// can't use it.
     pub fn has_server(self) -> bool {
         match self {
-            AccountKind::Imap | AccountKind::Microsoft | AccountKind::Jmap | AccountKind::Exchange | AccountKind::Zimbra => true,
+            AccountKind::Imap | AccountKind::Pop | AccountKind::Microsoft | AccountKind::Jmap | AccountKind::Exchange | AccountKind::Zimbra => true,
             AccountKind::Local | AccountKind::Unknown => false,
         }
     }
@@ -666,7 +674,7 @@ impl AccountKind {
     pub fn may_sign_in_with_own_provider(self) -> bool {
         match self {
             AccountKind::Imap => true,
-            AccountKind::Local | AccountKind::Microsoft | AccountKind::Jmap | AccountKind::Exchange | AccountKind::Zimbra | AccountKind::Unknown => {
+            AccountKind::Local | AccountKind::Pop | AccountKind::Microsoft | AccountKind::Jmap | AccountKind::Exchange | AccountKind::Zimbra | AccountKind::Unknown => {
                 false
             }
         }
@@ -679,7 +687,7 @@ impl AccountKind {
     pub fn has_offline_window(self) -> bool {
         match self {
             AccountKind::Microsoft | AccountKind::Exchange | AccountKind::Zimbra => true,
-            AccountKind::Local | AccountKind::Imap | AccountKind::Jmap | AccountKind::Unknown => false,
+            AccountKind::Local | AccountKind::Imap | AccountKind::Pop | AccountKind::Jmap | AccountKind::Unknown => false,
         }
     }
 
@@ -690,7 +698,7 @@ impl AccountKind {
     pub fn keeps_offline_window(self) -> bool {
         match self {
             AccountKind::Imap | AccountKind::Microsoft | AccountKind::Exchange | AccountKind::Zimbra => true,
-            AccountKind::Local | AccountKind::Jmap | AccountKind::Unknown => false,
+            AccountKind::Local | AccountKind::Pop | AccountKind::Jmap | AccountKind::Unknown => false,
         }
     }
 
@@ -700,7 +708,7 @@ impl AccountKind {
     /// where it would wait for ever.
     pub fn sends_mail(self) -> bool {
         match self {
-            AccountKind::Imap | AccountKind::Microsoft | AccountKind::Jmap | AccountKind::Exchange => true,
+            AccountKind::Imap | AccountKind::Pop | AccountKind::Microsoft | AccountKind::Jmap | AccountKind::Exchange => true,
             AccountKind::Local | AccountKind::Zimbra | AccountKind::Unknown => false,
         }
     }
@@ -711,7 +719,7 @@ impl AccountKind {
     pub fn needs_switch(self) -> bool {
         match self {
             AccountKind::Zimbra => true,
-            AccountKind::Local | AccountKind::Imap | AccountKind::Microsoft | AccountKind::Jmap | AccountKind::Exchange | AccountKind::Unknown => {
+            AccountKind::Local | AccountKind::Imap | AccountKind::Pop | AccountKind::Microsoft | AccountKind::Jmap | AccountKind::Exchange | AccountKind::Unknown => {
                 false
             }
         }
@@ -723,7 +731,7 @@ impl AccountKind {
     pub fn server_ids(self) -> bool {
         match self {
             AccountKind::Microsoft | AccountKind::Jmap | AccountKind::Exchange | AccountKind::Zimbra => true,
-            AccountKind::Local | AccountKind::Imap | AccountKind::Unknown => false,
+            AccountKind::Local | AccountKind::Imap | AccountKind::Pop | AccountKind::Unknown => false,
         }
     }
 
@@ -733,7 +741,7 @@ impl AccountKind {
     pub fn sends_differences(self) -> bool {
         match self {
             AccountKind::Microsoft | AccountKind::Jmap | AccountKind::Exchange => true,
-            AccountKind::Local | AccountKind::Imap | AccountKind::Zimbra | AccountKind::Unknown => false,
+            AccountKind::Local | AccountKind::Imap | AccountKind::Pop | AccountKind::Zimbra | AccountKind::Unknown => false,
         }
     }
 }
@@ -800,6 +808,10 @@ pub struct Account {
     /// Leave filing sent messages to the provider instead of uploading a copy with IMAP APPEND.
     #[serde(skip_serializing_if = "is_false", deserialize_with = "crate::sync::lenient_or_default")]
     pub skip_sent_append: bool,
+    /// Delete messages from the POP3 server once they have been downloaded. Off by default: a
+    /// copy stays on the server for other devices, just as with IMAP.
+    #[serde(skip_serializing_if = "is_false", deserialize_with = "crate::sync::lenient_or_default")]
+    pub pop_delete_on_server: bool,
     /// The signature new messages start with (a [`Signature`] name; empty for none).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub signature: String,

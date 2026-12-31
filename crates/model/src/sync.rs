@@ -89,6 +89,11 @@ pub struct FolderState {
     /// again (`sync.retryFailed`).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub failing: std::collections::BTreeMap<u32, u8>,
+    /// POP3 unique IDs of messages brought down from the server, by the local UID they were
+    /// given. POP3's own IDs are strings, unlike IMAP's UIDs, so they are remembered here to
+    /// keep a message from being downloaded again on the next run.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub pop_uidls: std::collections::BTreeMap<u32, String>,
 }
 
 /// How many runs a message that fails to download is tried in before it is left out (#1581).
@@ -874,6 +879,9 @@ pub struct FolderDelta {
     /// not named has none. `None` when they weren't looked at. A new message comes with its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keywords: Option<Vec<MessageKeywords>>,
+    /// POP3 unique IDs of the messages this piece brought down, by their local UID.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub pop_uidls: std::collections::BTreeMap<u32, String>,
 }
 
 /// The keywords of one message the mailbox already had ([`FolderDelta::keywords`]).
@@ -1443,6 +1451,7 @@ impl SyncResult {
                         gmail_sorted,
                         gmail_labels,
                         keywords,
+                        pop_uidls,
                     } = delta;
                     folder.id = folder.id.or(id);
                     // The mailbox is read as far as the piece that got furthest says.
@@ -1502,6 +1511,7 @@ impl SyncResult {
                     if let Some(keywords) = keywords {
                         folder.keywords.get_or_insert_default().extend(keywords);
                     }
+                    folder.pop_uidls.extend(pop_uidls.iter().map(|(k, v)| (*k, v.clone())));
                     folder.complete |= complete;
                     folder.left_out |= left_out;
                     folder.not_here = not_here.or(folder.not_here);

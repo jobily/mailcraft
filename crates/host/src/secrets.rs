@@ -158,7 +158,7 @@ pub fn legacy_secret_key_for(kind: &str, account: &mailcraft_model::Account) -> 
 /// ([`crate::sync::SendReceive`]).
 pub fn mail_password_key(kind: &str, a: &mailcraft_model::Account) -> String {
     let key = secret_key(kind, a);
-    if kind != "password" || a.kind != mailcraft_model::AccountKind::Imap {
+    if kind != "password" || !matches!(a.kind, mailcraft_model::AccountKind::Imap | mailcraft_model::AccountKind::Pop) {
         // (An outgoing server's own names its user already.)
         return key;
     }

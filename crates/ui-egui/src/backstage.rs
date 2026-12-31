@@ -221,10 +221,11 @@ pub(crate) fn account_detail(app: &MailApp, a: &mailcraft_model::Account) -> Str
         AccountKind::Zimbra => zimbra_line(app, a),
         // Kept as its file has it: this version neither sends nor receives with it.
         AccountKind::Unknown => tl!("Added by a newer version of MailCraft: send and receive with it there").to_string(),
-        AccountKind::Imap => {
+        AccountKind::Imap | AccountKind::Pop => {
+            let incoming = if a.kind == AccountKind::Pop { "POP3" } else { "IMAP" };
             let servers = format!(
                 "{} · {}",
-                server(&a.incoming).map_or(tl!("no incoming server").to_string(), |h| format!("IMAP {h}")),
+                server(&a.incoming).map_or(tl!("no incoming server").to_string(), |h| format!("{incoming} {h}")),
                 server(&a.outgoing).map_or(tl!("no outgoing server").to_string(), |h| format!("SMTP {h}"))
             );
             // How the owner signs in, when it isn't with a password.

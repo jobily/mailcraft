@@ -188,7 +188,7 @@ pub(crate) fn timings_report(app: &MailApp) -> String {
         any = true;
         let kind = match account.kind {
             mailcraft_model::AccountKind::Microsoft => "Microsoft Graph",
-            mailcraft_model::AccountKind::Imap => "mail server",
+            mailcraft_model::AccountKind::Imap | mailcraft_model::AccountKind::Pop => "mail server",
             mailcraft_model::AccountKind::Jmap => "JMAP",
             mailcraft_model::AccountKind::Exchange => "Exchange Web Services",
             _ => "other",

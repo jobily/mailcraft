@@ -21,15 +21,16 @@ use mailcraft_mime_model::WriteOptions;
 use mailcraft_model::device_limits::DeviceRoom;
 use mailcraft_model::gmail::tidy_labels;
 use mailcraft_model::sync::{
-    FolderDelta, FolderState, GmailLabels, GmailSorted, MAX_GMAIL_MOVES, MAX_TRIES, MessageKeywords, Placed, RemoteFlags, RemoteOp, SENT_COPY_MARKER,
-    SENT_SIGNED_COPY_MARKER, SignInNo, SignedFiling, SyncPhase, SyncRequest, SyncResult, SyncStage, SyncStep,
+    FolderDelta, FolderState, GmailLabels, GmailSorted, ListedFolder, MAX_GMAIL_MOVES, MAX_TRIES, MessageKeywords, Placed, RemoteFlags, RemoteOp,
+    SENT_COPY_MARKER, SENT_SIGNED_COPY_MARKER, SignInNo, SignedFiling, SyncPhase, SyncRequest, SyncResult, SyncStage, SyncStep,
 };
-use mailcraft_model::{Account, Body, FlagStatus, FolderKind, GmailCategory, Id, Message, OAuthProvider, SaslChoice, Security, Server, keywords};
+use mailcraft_model::{Account, AccountKind, Body, FlagStatus, FolderKind, GmailCategory, Id, Message, OAuthProvider, SaslChoice, Security, Server, keywords};
 use mailcraft_proto::ProtoError;
 use mailcraft_proto::imap::{Fetched, FolderStatus, Imap, MAX_STATUS_BATCH, Mailbox, Selected, uid_sets};
 use mailcraft_time::{Date, DateTime, Timestamp};
 
 use crate::kinds::Others;
+use crate::pop::PopClient;
 use crate::push::push;
 use crate::send::{dated, deliver_all, open_smtp_configured, relay_hint};
 use crate::transport::{self, Patience, Service, Stream};
@@ -203,6 +204,11 @@ pub(crate) fn sync_as(request: &SyncRequest, limits: Limits, host: Host, cancel:
         unread: 0,
     };
     let sent = send_outbox(&mut run, host);
+    if request.account.kind == AccountKind::Pop {
+        pop_exchange(&mut run);
+        run.finish();
+        return;
+    }
     let imap = exchange(&mut run, &sent, host);
     if let Some(imap) = &imap {
         run.note(imap);
@@ -213,6 +219,130 @@ pub(crate) fn sync_as(request: &SyncRequest, limits: Limits, host: Host, cancel:
         imap.get_mut().leave();
         let _ = imap.logout();
     }
+}
+
+/// Bring new mail down from a POP3 server and, if the owner asked for it, delete it there once
+/// it is safely here. POP3 has no server-side folders or flags: everything comes into Inbox and
+/// stays here. Messages are known by their `UIDL`, remembered in the Inbox's [`FolderState`] so
+/// a later run doesn't bring the same mail down again.
+fn pop_exchange(run: &mut Run) {
+    let request = run.request;
+    let account = &request.account;
+    if request.push_only || request.send_only || account.incoming.is_none() {
+        return;
+    }
+    // The Inbox is the only folder POP3 fills.
+    let Some(inbox) = request.folders.iter().find(|f| f.kind == FolderKind::Inbox || f.remote.eq_ignore_ascii_case("INBOX")) else {
+        run.out.problem(said!("This account has no Inbox to put POP3 mail in"));
+        return;
+    };
+    let password = request.password.as_str();
+    let (mut pop, refused) = match PopClient::connect(account, password, &run.limits.patience, Some(run.cancel)) {
+        Ok(client) => client,
+        Err(e) => {
+            run.failed(said!("Couldn't sign in to the POP3 server"), &e.naming("POP3", refused));
+            return;
+        }
+    };
+    run.let_in = true;
+    run.out.signed_in = true;
+    run.out.listed.push(ListedFolder { remote: "INBOX".into(), kind: FolderKind::Inbox, parent: String::new(), name: "Inbox".into(), ..Default::default() });
+    run.out.listed_all = true;
+
+    let uidls = match pop.uidl() {
+        Ok(list) => list,
+        Err(e) => {
+            run.failed(said!("Couldn't list the POP3 messages"), &e);
+            pop.quit();
+            return;
+        }
+    };
+    let mut known: BTreeMap<u32, String> = inbox.pop_uidls.clone();
+    let already: HashSet<&str> = known.values().map(String::as_str).collect();
+    // A fresh build that has an Inbox with messages but no saved UIDLs could otherwise bring them
+    // all down again: start the UID numbering past every message already here.
+    let mut next_uid = inbox.uid_seen.max(known.keys().copied().max().unwrap_or(0)).max(
+        request.folders.iter().map(|f| f.uid_seen).max().unwrap_or(0),
+    ).saturating_add(1);
+    let todo: Vec<(u32, String)> = uidls.into_iter().filter(|(_, uid)| !already.contains(uid.as_str())).collect();
+    let total = todo.len();
+    let mut delta = FolderDelta {
+        id: Some(inbox.id),
+        remote: "INBOX".into(),
+        kind: FolderKind::Inbox,
+        uid_validity: 1,
+        ..Default::default()
+    };
+    let mut done = 0usize;
+    let mut bytes = 0usize;
+    let mut stopped = false;
+    for (num, uid) in todo {
+        if run.cancelled() {
+            stopped = true;
+            break;
+        }
+        if done >= run.limits.messages || bytes >= run.limits.bytes {
+            break;
+        }
+        if request.max_per_folder != 0 && done >= request.max_per_folder as usize {
+            break;
+        }
+        if run.room.as_ref().is_some_and(|room| room.free < LEAST_ROOM) {
+            break;
+        }
+        let raw = match pop.retr(num) {
+            Ok(raw) => raw,
+            Err(e) => {
+                run.failed(said!("Couldn't download a POP3 message"), &e);
+                stopped = run.cancelled();
+                break;
+            }
+        };
+        let mut message = mailcraft_mime_model::parse_fetched_unmarked(&raw);
+        mailcraft_mime_model::mark_drawn(&mut message);
+        message.uid = next_uid;
+        if let Some(room) = &mut run.room {
+            let weight = mailcraft_model::device_limits::weight(&message);
+            (room.free, room.most) = (room.free.saturating_sub(weight), room.most.saturating_sub(weight));
+        }
+        if account.pop_delete_on_server
+            && let Err(e) = pop.dele(num)
+        {
+            run.failed(said!("Couldn't delete the POP3 message from the server"), &e);
+            stopped = run.cancelled();
+            break;
+        }
+        known.insert(next_uid, uid);
+        delta.new.push(message);
+        delta.pop_uidls.insert(next_uid, known[&next_uid].clone());
+        bytes = bytes.saturating_add(raw.len());
+        done = done.saturating_add(1);
+        next_uid = next_uid.saturating_add(1);
+        if done % 10 == 0 || bytes >= 4 * 1024 * 1024 {
+            let mut piece = delta.clone();
+            piece.pop_uidls = BTreeMap::new();
+            piece.new.clear();
+            run.out.folders.push(piece);
+            run.hand_over(SyncStep::new(SyncStage::Reading, "Inbox", done, total));
+            delta.new.clear();
+            delta.pop_uidls.clear();
+        }
+    }
+    delta.uid_seen = next_uid.saturating_sub(1);
+    delta.pop_uidls = known.clone();
+    delta.complete = !stopped;
+    delta.not_here = Some((total.saturating_sub(done) as u32, 0));
+    run.out.folders.push(delta);
+    // Keep the saved mapping even when nothing new came down.
+    if let Some(last) = run.out.folders.last_mut() {
+        last.pop_uidls = known;
+    }
+    run.out.read_through = !stopped;
+    if stopped {
+        run.stopped = true;
+    }
+    run.asked = run.asked.saturating_add(pop.commands());
+    pop.quit();
 }
 
 /// A piece of the answer with nothing in it yet.
