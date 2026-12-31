@@ -76,7 +76,7 @@ fn downloads_messages_by_uidl_and_unstuffs_dots() {
 #[test]
 fn a_refused_password_is_reported_as_an_auth_error() {
     let (port, server) = stand_in(true);
-    let err = PopClient::connect(&account(port), "wrong", &Patience::default(), None).unwrap_err();
+    let err = PopClient::connect(&account(port), "wrong", &Patience::default(), None).err().expect("a refusal");
     assert!(err.is_refused_sign_in(), "{err:?}");
     server.join().unwrap();
 }

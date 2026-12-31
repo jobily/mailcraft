@@ -13,7 +13,7 @@ fn with_incoming(host: &str, port: &str) -> AccountSetup {
 #[test]
 fn a_pop_server_is_allowed_without_a_problem() {
     for (host, port) in [("pop.example.org", "995"), ("POP3.example.org", ""), ("mail.example.org", "110")] {
-        let mut w = with_incoming(host, port);
+        let w = with_incoming(host, port);
         assert_eq!(w.settings_problem(true), None, "{host}:{port}");
         assert!(w.account().is_some(), "{host}:{port}");
     }
@@ -33,8 +33,8 @@ fn pop3_accounts_get_kind_pop() {
     w.pop = true;
     let account = w.account().expect("a POP3 account");
     assert_eq!(account.kind, AccountKind::Pop);
-    assert!(account.has_server());
-    assert!(account.sends_mail());
+    assert!(account.kind.has_server());
+    assert!(account.kind.sends_mail());
 }
 
 #[test]
