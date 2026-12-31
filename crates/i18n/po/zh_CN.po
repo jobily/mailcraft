@@ -36852,3 +36852,9 @@ msgstr "不勾选则在服务器保留副本，供其他设备收取。"
 
 msgid "POP3 brings mail to this computer. Folders, flags and moves stay here, not on the server."
 msgstr "POP3 将邮件下载到本机。文件夹、标记和移动仅在本机生效，不会同步到服务器。"
+
+msgid "Plain"
+msgstr "不加密"
+
+msgid "No encryption: the password and your mail cross the network in the clear. Choose only for a server that offers nothing else."
+msgstr "不加密：密码和邮件会以明文在网络上传输。仅在服务器不支持其他方式时使用。"

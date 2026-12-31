@@ -336,13 +336,15 @@ pub(crate) fn is_loopback(host: &str) -> bool {
     host.trim_end_matches('.').eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-/// The server's host, once it is known that connecting won't expose the password.
-pub(crate) fn checked_host(server: &Server) -> Result<String, NetError> {
+/// The server's host, once it is known that connecting won't expose the password. A connection
+/// that is to go unencrypted is allowed to this machine alone, or when the caller says
+/// `allow_plain` (a POP3 account whose server offers no encryption at all).
+pub(crate) fn checked_host(server: &Server, allow_plain: bool) -> Result<String, NetError> {
     let host = bare(&server.host);
     if host.is_empty() || host.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(NetError::Config(said!("the account's server has no usable name")));
     }
-    if server.security == Security::None && !is_loopback(host) {
+    if server.security == Security::None && !allow_plain && !is_loopback(host) {
         return Err(NetError::Config(said!(
             "{host} is set to use no encryption, which would show the password to anyone on the network; choose TLS or STARTTLS",
             host
@@ -366,10 +368,17 @@ pub(crate) fn open_with<'a>(
     patience: &Patience,
     tls: Option<Arc<ClientConfig>>,
 ) -> Result<(Stream<'a>, String), NetError> {
-    open_reaching(server, service, patience, tls, Reach::Any, None)
+    open_reaching(server, service, patience, tls, Reach::Any, None, false)
 }
 
-/// [`open_with`], connecting only to the addresses `reach` allows.
+/// [`open`] for a server the owner set to no encryption (POP3): reached on any machine, not only
+/// this one. The password then crosses the network in the clear, which is the owner's choice.
+pub(crate) fn open_allowing_plain<'a>(server: &Server, service: Service, patience: &Patience) -> Result<(Stream<'a>, String), NetError> {
+    open_reaching(server, service, patience, None, Reach::Any, None, true)
+}
+
+/// [`open_with`], connecting only to the addresses `reach` allows. `allow_plain` lets a server
+/// that is set to use no encryption be reached on another machine; otherwise that is refused.
 pub(crate) fn open_reaching<'a>(
     server: &Server,
     service: Service,
@@ -377,8 +386,9 @@ pub(crate) fn open_reaching<'a>(
     tls: Option<Arc<ClientConfig>>,
     reach: Reach,
     abort: Option<&AtomicBool>,
+    allow_plain: bool,
 ) -> Result<(Stream<'a>, String), NetError> {
-    let host = checked_host(server)?;
+    let host = checked_host(server, allow_plain)?;
     log::debug!("connecting to {host}:{} ({service:?}, {})", port(server, service), server.security.code());
     // One time for both, when the caller has one: the handshake gets what connecting left. Given up,
     // there is none left.
@@ -388,7 +398,7 @@ pub(crate) fn open_reaching<'a>(
         None => Duration::MAX,
     };
     let (connect, io) = (patience.connect.min(CONNECT_TIMEOUT), patience.io.min(IO_TIMEOUT));
-    let tcp = dial(&host, port(server, service), server.security == Security::None, reach, connect, io, &left)?;
+    let tcp = dial(&host, port(server, service), server.security == Security::None && !allow_plain, reach, connect, io, &left)?;
     let handshake = patience.handshake.min(HANDSHAKE_TIMEOUT).min(left());
     let mut stream = if server.security == Security::Tls { secure(tcp, &host, tls, handshake, abort)? } else { Stream::over(Io::Plain(tcp)) };
     stream.patience = patience.command.min(COMMAND_TIMEOUT);
@@ -667,10 +677,12 @@ mod tests {
 
     #[test]
     fn plain_connections_only_to_this_machine() {
-        assert_eq!(checked_host(&server("127.0.0.1", 0, Security::None)).as_deref(), Ok("127.0.0.1"));
-        assert_eq!(checked_host(&server("[::1]", 0, Security::None)).as_deref(), Ok("::1"));
-        assert_eq!(checked_host(&server(" mail.example.org ", 0, Security::Tls)).as_deref(), Ok("mail.example.org"));
-        assert_eq!(checked_host(&server("mail.example.org", 0, Security::StartTls)).as_deref(), Ok("mail.example.org"));
+        assert_eq!(checked_host(&server("127.0.0.1", 0, Security::None), false).as_deref(), Ok("127.0.0.1"));
+        assert_eq!(checked_host(&server("[::1]", 0, Security::None), false).as_deref(), Ok("::1"));
+        assert_eq!(checked_host(&server(" mail.example.org ", 0, Security::Tls), false).as_deref(), Ok("mail.example.org"));
+        assert_eq!(checked_host(&server("mail.example.org", 0, Security::StartTls), false).as_deref(), Ok("mail.example.org"));
+        // A POP3 account may choose no encryption at all, on any machine.
+        assert_eq!(checked_host(&server("mail.example.org", 0, Security::None), true).as_deref(), Ok("mail.example.org"));
         for (host, security) in [
             ("mail.example.org", Security::None),
             ("192.0.2.7", Security::None),
@@ -678,7 +690,7 @@ mod tests {
             ("  ", Security::None),
             ("two words", Security::Tls),
         ] {
-            assert!(matches!(checked_host(&server(host, 0, security)), Err(NetError::Config(_))), "{host:?}");
+            assert!(matches!(checked_host(&server(host, 0, security), false), Err(NetError::Config(_))), "{host:?}");
         }
         // Refused before any name is looked up or any socket opened.
         let Err(NetError::Config(why)) = open(&server("mail.example.org", 0, Security::None), Service::Imap, &Patience::default()) else {

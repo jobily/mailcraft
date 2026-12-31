@@ -333,7 +333,7 @@ pub(crate) fn get_public(url: &Url, headers: &[(&str, &str)], patience: Duration
     let server = Server { host: url.host.clone(), port: url.port, security: if url.secure { Security::Tls } else { Security::None } };
     let reach = if transport::is_loopback(&url.host) { transport::Reach::Any } else { transport::Reach::Public };
     let waits = transport::Patience { connect: patience, io: patience, handshake: patience, ..Default::default() };
-    let (mut stream, _) = transport::open_reaching(&server, Service::Http, &waits, None, reach, None)?;
+    let (mut stream, _) = transport::open_reaching(&server, Service::Http, &waits, None, reach, None, false)?;
     let request = Request { method: "GET", headers, body: None, patience, max_body: MAX_BODY };
     let (reply, _) = exchange(&mut stream, url, &request, false)?;
     Ok(Answer { status: reply.status, body: reply.body })
@@ -432,7 +432,7 @@ pub(crate) fn connect_until(
     let server = Server { host: url.host.clone(), port: url.port, security: if url.secure { Security::Tls } else { Security::None } };
     let left = until.saturating_duration_since(Instant::now());
     let patience = transport::Patience { connect: left, io: left, until: Some(until), ..Default::default() };
-    let (stream, _) = transport::open_reaching(&server, Service::Http, &patience, tls, transport::Reach::Any, Some(abort))?;
+    let (stream, _) = transport::open_reaching(&server, Service::Http, &patience, tls, transport::Reach::Any, Some(abort), false)?;
     Ok(stream)
 }
 

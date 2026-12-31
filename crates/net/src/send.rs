@@ -166,7 +166,12 @@ pub(crate) fn open_smtp_noting<'a>(
             return Err(not_signed_in(account));
         }
     }
-    let (mut stream, host) = transport::open(server, Service::Smtp, patience)?;
+    // A POP3 account whose server offers no encryption may reach its outgoing server that way too.
+    let (mut stream, host) = if account.kind == mailcraft_model::AccountKind::Pop && server.security == Security::None {
+        transport::open_allowing_plain(server, Service::Smtp, patience)?
+    } else {
+        transport::open(server, Service::Smtp, patience)?
+    };
     stream.watch(cancel);
     let mut smtp = Smtp::connect(stream)?;
     // The account's domain goes only inside TLS (#1885). A connection that isn't encrypted yet

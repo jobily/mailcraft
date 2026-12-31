@@ -36,3 +36,15 @@ fn pop3_accounts_get_kind_pop() {
     assert!(account.has_server());
     assert!(account.sends_mail());
 }
+
+#[test]
+fn a_pop_account_may_choose_no_encryption() {
+    let mut w = with_incoming("mail.chinasoftinc.com", "110");
+    w.incoming.security = Security::None;
+    w.outgoing = ServerFields { host: "smtp.chinasoftinc.com".into(), port: "25".into(), security: Security::None };
+    w.pop = true;
+    assert_eq!(w.settings_problem(true), None);
+    let account = w.account().expect("a POP3 account");
+    assert_eq!(account.incoming.as_ref().map(|s| s.security), Some(Security::None));
+    assert_eq!(account.outgoing.as_ref().map(|s| s.security), Some(Security::None));
+}

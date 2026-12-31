@@ -3120,7 +3120,14 @@ impl AccountSetup {
         } else {
             (tl!("Incoming mail (IMAP)"), "imap.example.org", (993, 143))
         };
-        server_row(ui, pass, incoming_label, "incoming", &mut self.incoming, incoming_hint, ports);
+        server_row(ui, pass, incoming_label, "incoming", &mut self.incoming, incoming_hint, ports, self.pop);
+        if self.pop && self.incoming.security == Security::None {
+            note(
+                ui,
+                tl!("No encryption: the password and your mail cross the network in the clear. Choose only for a server that offers nothing else."),
+                pass.t.text_dim,
+            );
+        }
         if before != (self.incoming.host.clone(), self.incoming.port.clone())
             && self.oauth.is_none()
             && mailcraft_model::pop::looks_like_pop(&self.incoming.host, self.incoming.port().unwrap_or(0))
@@ -3134,7 +3141,7 @@ impl AccountSetup {
             pass.field(&tick);
             note(ui, tl!("POP3 brings mail to this computer. Folders, flags and moves stay here, not on the server."), pass.t.text_dim);
         }
-        server_row(ui, pass, tl!("Outgoing mail (SMTP)"), "outgoing", &mut self.outgoing, "smtp.example.org", (465, 587));
+        server_row(ui, pass, tl!("Outgoing mail (SMTP)"), "outgoing", &mut self.outgoing, "smtp.example.org", (465, 587), self.pop);
         // A relay that takes mail without a sign-in (#836). A token always goes, so an account
         // that signs in on the provider's page has no such choice.
         if self.oauth.is_none() && !self.outgoing.host.trim().is_empty() {
@@ -3268,14 +3275,24 @@ fn field(ui: &mut Ui, pass: &mut Pass, key: &'static str, label: &str, value: &m
 }
 
 /// One server: its name, its port and how the connection is encrypted. `ports` are the usual
-/// ports with and without TLS from the first byte, shown as the hint.
-fn server_row(ui: &mut Ui, pass: &mut Pass, label: &str, key: &'static str, server: &mut ServerFields, host_hint: &str, ports: (u16, u16)) {
+/// ports with and without TLS from the first byte, shown as the hint. `allow_plain` offers "Plain"
+/// (no encryption at all) for a POP3 account, whose server may speak nothing else; a server that
+/// already is set that way keeps showing it.
+fn server_row(
+    ui: &mut Ui,
+    pass: &mut Pass,
+    label: &str,
+    key: &'static str,
+    server: &mut ServerFields,
+    host_hint: &str,
+    ports: (u16, u16),
+    allow_plain: bool,
+) {
     caption(ui, label, &pass.t);
     ui.horizontal(|ui| {
         let mut choices = vec![(Security::Tls, "TLS"), (Security::StartTls, "STARTTLS")];
-        // An account that came with an unencrypted server (one on this computer) shows it.
-        if server.security == Security::None {
-            choices.push((Security::None, tl!("None")));
+        if allow_plain || server.security == Security::None {
+            choices.push((Security::None, tl!("Plain")));
         }
         let gap = ui.spacing().item_spacing.x;
         let width = (ui.available_width() - 64.0 - 78.0 * choices.len() as f32 - 2.0 * gap).max(80.0);

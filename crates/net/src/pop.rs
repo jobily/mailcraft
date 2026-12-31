@@ -40,7 +40,7 @@ impl<'a> PopClient<'a> {
         let Some(server) = account.incoming.as_ref() else {
             return Err(NetError::Config(said!("the account has no incoming server")));
         };
-        let (stream, _) = transport::open_reaching(server, Service::Pop, patience, None, transport::Reach::Any, cancel)
+        let (stream, _) = transport::open_reaching(server, Service::Pop, patience, None, transport::Reach::Any, cancel, true)
             .map_err(|e| e.without(secret))?;
         let mut client = PopClient { stream, buf: Vec::new(), pos: 0, caps: Vec::new(), commands: 0 };
         client.stream.watch(cancel);
@@ -56,7 +56,7 @@ impl<'a> PopClient<'a> {
             client.buf.clear();
             client.pos = 0;
             client.line("STLS", false).map_err(|e| e.without(secret))?;
-            let stream = transport::upgrade(client.stream, &transport::checked_host(server)?).map_err(|e| e.without(secret))?;
+            let stream = transport::upgrade(client.stream, &transport::checked_host(server, true)?).map_err(|e| e.without(secret))?;
             client.stream = stream;
             client.stream.watch(cancel);
             client.caps.clear();

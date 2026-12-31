@@ -39,7 +39,7 @@ fn a_connection_given_up_while_its_name_was_looked_up_is_not_made() {
     let (here, untouched) = untouched();
     let server = Server { host: "127.0.0.1".into(), port: here.port(), security: Security::None };
     let abort = AtomicBool::new(true);
-    let made = open_reaching(&server, Service::Http, &Patience::default(), None, Reach::Any, Some(&abort));
+    let made = open_reaching(&server, Service::Http, &Patience::default(), None, Reach::Any, Some(&abort), false);
     assert!(matches!(made, Err(NetError::Connect { .. })));
     assert!(untouched());
 }
